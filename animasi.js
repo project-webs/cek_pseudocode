@@ -1,11 +1,9 @@
 (function () {
   const LABELS = ["1. Cek Pseudocode", "2. Cek Golang", "3. Contoh Pseudocode", "4. Contoh Golang"];
-  const raw = localStorage.getItem("ck_anim_tab");
-  const tab = raw === null ? 0 : Number(raw) || 0;
+  const tab = Number(localStorage.getItem("ck_anim_tab") || 0) || 0;
   const code = localStorage.getItem("ck_anim_code_" + tab) || "";
   const isGo = tab === 1 || tab === 3;
   const lines = code.split("\n");
-
   document.getElementById("src-label").textContent = LABELS[tab] + (isGo ? " (Go)" : " (Pseudocode)");
 
   const codeEl = document.getElementById("code");
@@ -16,162 +14,172 @@
     codeEl.appendChild(d);
   });
 
-  function expr(e, vars) {
-    e = e.trim()
+  function clean(line) { return line.replace(/\/\/.*$/, "").trim(); }
+  function unwrap(s) {
+    s = s.trim();
+    return /^\(.*\)$/.test(s) ? s.slice(1, -1) : s;
+  }
+  function evalExpr(src, env) {
+    let e = unwrap(src)
       .replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/≠|<>/g, "!=")
-      .replace(/([\w.]+)\s+div\s+([\w.]+)/gi, "Math.trunc($1/$2)")
+      .replace(/([\w.\]]+)\s+div\s+([\w.\[]+)/gi, "Math.trunc($1/$2)")
       .replace(/\bmod\b/gi, "%")
       .replace(/\bdan\b/gi, "&&").replace(/\batau\b/gi, "||")
       .replace(/\bbenar\b/gi, "true").replace(/\bsalah\b/gi, "false")
-      .replace(/\bpanjang\s*\(/gi, "String(");
+      .replace(/\bpanjang\s*\(/gi, "String(").replace(/length/gi, "length");
     try {
-      const names = Object.keys(vars);
-      const vals = names.map((n) => vars[n]);
-      return Function(...names, "return (" + e + ")")(...vals);
-    } catch (err) { return e; }
+      const names = Object.keys(env);
+      return Function(...names, "return (" + e + ")")(...names.map((n) => env[n]));
+    } catch (err) { return src; }
   }
-
-  function tokenize(line) {
-    return line.replace(/\/\/.*$/, "").trim();
+  function fmt(v) {
+    if (v === undefined || v === null) return "-";
+    if (Array.isArray(v)) return "[" + v.map(fmt).join(" ") + "]";
+    return typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(10))) : String(v);
   }
 
   function buildTrace() {
-    const vars = {};
+    const env = {};
     const out = [];
     const steps = [];
-    let inputIdx = 0;
     const inputs = (document.getElementById("input").value || "").split(/[\s,;]+/).filter(Boolean);
-    const snap = (no, msg) => steps.push({ line: no, vars: { ...vars }, out: out.join("\n"), msg });
-    const setv = (n, v) => { vars[n] = v; };
-    const next = () => inputs[inputIdx++];
+    let ip = 0;
+    const snap = (no, msg) => steps.push({ line: no, vars: { ...env }, out: out.join("\n"), msg });
+    const next = () => inputs[ip++] !== undefined ? inputs[ip - 1] : "";
 
-    if (!isGo) {
-      let decl = false, inSwitch = false, caseVal = null, switchVal = null, matched = false;
-      for (let i = 0; i < lines.length; i++) {
-        const s = tokenize(lines[i]), no = i + 1;
+    const OPEN = /^(jika|if|selama|while|untuk|for|switch|pilih|repeat|ulangi)\b/i;
+    const END = /^(endif|akhir\s*jika|end\s*if|endwhile|akhir\s*selama|endfor|akhir\s*untuk|endswitch|end\s*switch|akhir\s*(?:switch|pilih)|until|sampai)\b/i;
+
+    function findEnd(from, to) {
+      let d = 0;
+      for (let i = from; i < to; i++) {
+        const s = clean(lines[i]);
         if (!s) continue;
-        if (/^(algoritma|mulai|begin)\b/i.test(s)) { decl = false; snap(no, "Mulai algoritma"); continue; }
-        if (/^(kamus|deklarasi|declare|var)\s*$/i.test(s)) { decl = true; continue; }
-        if (/^program\b/i.test(s) || /^(endprogram|selesai|end|stop)\b/i.test(s)) { snap(no, s); continue; }
-        if (decl) {
-          if (/^(.+?)\s*:\s*(.+)$/.test(s)) {
-            const m = s.match(/^(.+?)\s*:\s*(.+)$/);
-            m[1].split(",").map((x) => x.trim()).forEach((n) => setv(n, 0));
-            snap(no, "Deklarasi " + m[1]);
-          }
-          continue;
-        }
-        let m;
-        if ((m = s.match(/^(?:input|baca|read)\b\s*(.+)$/i))) {
-          m[1].replace(/[()]/g, "").split(",").forEach((n) => setv(n.trim(), Number(next())));
-          snap(no, "Input: " + m[1]); continue;
-        }
-        if ((m = s.match(/^(?:output|cetak|tampilkan|print|display|tulis)\b\s*(.+)$/i))) {
-          const args = m[1].split(",").map((a) => expr(a.replace(/^\(|\)$/g, ""), vars));
-          out.push(args.join(" ")); snap(no, "Output: " + args.join(" ")); continue;
-        }
-        if ((m = s.match(/^([A-Za-z_]\w*)\s*(?:<-|←|:=|=)\s*(.+)$/))) {
-          setv(m[1], expr(m[2], vars)); snap(no, m[1] + " = " + vars[m[1]]); continue;
-        }
-        if ((m = s.match(/^(?:if|jika)\s+(.+?)\s+(?:then|maka)$/i))) {
-          const ok = !!expr(m[1], vars); snap(no, "Jika " + m[1] + " → " + (ok ? "benar" : "salah")); continue;
-        }
-        if ((m = s.match(/^(?:while|selama)\s+(.+?)\s+(?:do|lakukan)$/i))) {
-          snap(no, "Selama " + m[1] + " → " + (!!expr(m[1], vars) ? "benar" : "salah")); continue;
-        }
-        if ((m = s.match(/^(?:for|untuk)\s+(\w+)\s*(?:<-|←|:=|=)\s*(.+?)\s+(?:to|sampai)\s+(.+?)\s+(?:do|lakukan)$/i))) {
-          const name = m[1], from = Number(expr(m[2], vars)), to = Number(expr(m[3], vars));
-          let end = i + 1, d = 1;
-          while (end < lines.length && d > 0) {
-            const t = tokenize(lines[end]);
-            d += (t.match(/^(if|jika|while|selama|for|untuk|switch|pilih|repeat|ulangi)\b/i) || []).length;
-            d -= /^(endif|akhir\s*jika|endwhile|akhir\s*selama|endfor|akhir\s*untuk|endswitch|until|sampai)\b/i.test(t) ? 1 : 0;
-            end++;
-          }
-          setv(name, from); snap(no, name + " = " + from);
-          for (let v = from; v <= to; v++) {
-            setv(name, v); snap(no, name + " = " + v + " (iterasi)");
-            for (let k = i + 1; k < end - 1; k++) {
-              const body = tokenize(lines[k]); if (!body) continue;
-              let bm;
-              if ((bm = body.match(/^(?:output|cetak|tampilkan|print|display|tulis)\b\s*(.+)$/i))) {
-                const args = bm[1].split(",").map((a) => expr(a.replace(/^\(|\)$/g, ""), vars));
-                out.push(args.join(" ")); snap(k + 1, "Output: " + args.join(" "));
-              } else if ((bm = body.match(/^([A-Za-z_]\w*)\s*(?:<-|←|:=|=)\s*(.+)$/))) {
-                setv(bm[1], expr(bm[2], vars)); snap(k + 1, bm[1] + " = " + vars[bm[1]]);
-              }
-            }
-          }
-          i = end - 1; continue;
-        }
-        if (/^(endwhile|akhir\s*selama|endfor|akhir\s*untuk|endif|akhir\s*jika|endif)$/i.test(s)) { snap(no, s); continue; }
-        if (/^(repeat|ulangi)\s*$/i.test(s)) { snap(no, "Ulangi"); continue; }
-        if ((m = s.match(/^(?:until|sampai)\s+(.+)$/i))) { snap(no, "Sampai " + m[1]); continue; }
-        if ((m = s.match(/^(?:switch|pilih)\b\s*(?:\(\s*(.+?)\s*\)|(.+))$/i))) { const v = m[1] || m[2]; switchVal = expr(v, vars); matched = false; snap(no, "Switch " + v); continue; }
-        if (inSwitch && (m = s.match(/^(?:case|kasus)\s+(.+?)\s*:?\s*$/i))) { caseVal = expr(m[1], vars); matched = matched || switchVal === caseVal; snap(no, "Case " + m[1]); continue; }
-        if (inSwitch && /^(?:default|otherwise|lainnya)\s*:?\s*$/i.test(s)) { snap(no, "Default"); continue; }
-        if (/^endswitch\b/i.test(s)) { inSwitch = false; snap(no, "Akhir switch"); continue; }
-        snap(no, s);
+        if (OPEN.test(s)) d++;
+        else if (END.test(s)) { if (d === 0) return i; d--; }
       }
-    } else {
-      let depth = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const s = tokenize(lines[i]), no = i + 1;
+      return to;
+    }
+
+    function exec(from, to, depth) {
+      if (depth > 200) return;
+      for (let i = from; i < to; i++) {
+        const s = clean(lines[i]);
+        const no = i + 1;
         if (!s) continue;
         let m;
-        if ((m = s.match(/^var\s+(.+)$/))) {
-          m[1].split(",").forEach((n) => setv(n.trim().replace(/\s+.*$/, ""), 0));
+
+        if (/^(algoritma|mulai|begin)\b/i.test(s)) { snap(no, "Mulai algoritma"); continue; }
+        if (/^(kamus|deklarasi|declare|var)\s*$/i.test(s)) continue;
+        if (/^program\b/i.test(s)) { snap(no, s); continue; }
+        if (/^(endprogram|selesai|end|stop)\b/i.test(s)) { snap(no, "Selesai"); continue; }
+        if (END.test(s)) { snap(no, s); continue; }
+
+        if ((m = s.match(/^(.+?)\s*:\s*(?:array\s*\[.+\]\s*of\s*)?(integer|string|real|char|boolean|logika)\s*$/i))) {
+          m[1].split(",").forEach((n) => { env[n.trim()] = /string|char/i.test(m[2]) ? "" : 0; });
           snap(no, "Deklarasi " + m[1]); continue;
         }
-        if ((m = s.match(/^fmt\.(Scan|Scanln)\s*\((.*)\)$/))) {
-          m[2].replace(/[()]/g, "").split(",").forEach((a) => setv(a.replace(/^&/, "").trim(), Number(next())));
-          snap(no, "Scan输入: " + m[2]); continue;
+        if ((m = s.match(/^(?:input|baca|read)\b\s*(.+)$/i))) {
+          unwrap(m[1]).split(",").forEach((n) => {
+            const v = next(); env[n.trim()] = isNaN(v) ? v : Number(v);
+          });
+          snap(no, "Input " + m[1] + " → " + unwrap(m[1]).split(",").map((n) => fmt(env[n.trim()])).join(", ")); continue;
         }
-        if ((m = s.match(/^fmt\.(Println|Print)\s*\((.*)\)$/))) {
-          const args = m[2].split(",").map((a) => {
-            const v = a.trim().replace(/^\(|\)$/g, "").replace(/^"|"$/g, "").replace(/^'|'$/g, "");
-            return expr(v, vars);
+        if ((m = s.match(/^(?:output|cetak|tampilkan|print|display|tulis)\b\s*(.+)$/i))) {
+          const args = unwrap(m[1]).split(",").map((a) => {
+            const v = evalExpr(a, env);
+            return typeof v === "string" ? v.replace(/^"|"$/g, "").replace(/^'|'$/g, "") : fmt(v);
           });
           out.push(args.join(" ")); snap(no, "Output: " + args.join(" ")); continue;
         }
-        if ((m = s.match(/^([A-Za-z_]\w*)\s*(?::=|=)\s*(.+)$/))) {
-          setv(m[1], expr(m[2].replace(/;$/, ""), vars)); snap(no, m[1] + " = " + vars[m[1]]); continue;
+        if ((m = s.match(/^([A-Za-z_]\w*)\s*(?:<-|←|:=|=)\s*(.+)$/))) {
+          const v = evalExpr(m[2], env);
+          env[m[1]] = typeof v === "string" ? v.replace(/^"|"$/g, "").replace(/^'|'$/g, "") : v;
+          snap(no, m[1] + " = " + fmt(env[m[1]])); continue;
         }
-        if ((m = s.match(/^([A-Za-z_]\w*)\s*(\+\+|--)$/))) {
-          setv(m[1], m[2] === "++" ? Number(vars[m[1]]) + 1 : Number(vars[m[1]]) - 1);
-          snap(no, m[1] + m[2] + " → " + vars[m[1]]); continue;
+        if ((m = s.match(/^(?:if|jika)\b\s*(.+?)\s+(?:then|maka)?\s*$/i))) {
+          const ok = !!evalExpr(m[1], env);
+          snap(no, "Jika " + m[1] + " → " + (ok ? "benar" : "salah"));
+          const end = findEnd(i + 1, to);
+          let k;
+          for (k = i + 1; k < end; k++) if (/^(else|lainnya|selain\s*itu)\b/i.test(clean(lines[k]))) break;
+          if (ok) exec(i + 1, k, depth + 1);
+          else if (k < end) exec(k + 1, end, depth + 1);
+          i = end; continue;
         }
-        if ((m = s.match(/^if\s+(.+?)\s*\{$/))) { snap(no, "If " + m[1]); continue; }
-        if ((m = s.match(/^for\s+(.+?)\s*\{$/))) { snap(no, "For " + m[1]); continue; }
-        if (/^}/.test(s)) { snap(no, "Akur kurung"); continue; }
+        if (/^(else|lainnya|selain\s*itu)\b/i.test(s)) { i = findEnd(i + 1, to); continue; }
+        if ((m = s.match(/^(?:while|selama)\b\s*(.+?)\s+(?:do|lakukan)?\s*$/i))) {
+          const end = findEnd(i + 1, to);
+          let guard = 0;
+          while (evalExpr(m[1], env) && guard++ < 1000) {
+            snap(no, "Selama " + m[1] + " → benar");
+            exec(i + 1, end, depth + 1);
+          }
+          snap(no, "Selama " + m[1] + " → selesai");
+          i = end; continue;
+        }
+        if ((m = s.match(/^(?:for|untuk)\b\s+(\w+)\s*(?:<-|←|:=|=)\s*(.+?)\s+(?:to|sampai)\s+(.+?)\s*(?:do|lakukan)?\s*$/i))) {
+          const end = findEnd(i + 1, to);
+          const from = Number(evalExpr(m[2], env)), limit = Number(evalExpr(m[3], env));
+          env[m[1]] = from; snap(no, m[1] + " = " + from);
+          for (let v = from; v <= limit; v++) {
+            env[m[1]] = v; snap(no, m[1] + " = " + v + " (iterasi)");
+            exec(i + 1, end, depth + 1);
+          }
+          i = end; continue;
+        }
+        if ((m = s.match(/^(?:switch|pilih)\b\s*(?:\(\s*(.+?)\s*\)|(.+))$/i))) {
+          const end = findEnd(i + 1, to);
+          const key = evalExpr(m[1] || m[2], env);
+          snap(no, "Switch " + String(key));
+          let active = false, matched = false;
+          for (let k = i + 1; k < end; k++) {
+            const t = clean(lines[k]), kn = k + 1;
+            let cm;
+            if ((cm = t.match(/^(?:case|kasus)\s+(.+?)\s*:?\s*$/i))) {
+              active = !matched && String(evalExpr(cm[1], env)) === String(key);
+              if (active) matched = true;
+              snap(kn, "Case " + cm[1] + (active ? " → cocok" : "")); continue;
+            }
+            if (/^(default|otherwise|lainnya)\s*:?\s*$/i.test(t)) {
+              active = !matched; if (active) matched = true;
+              snap(kn, "Default" + (active ? " → dipilih" : "")); continue;
+            }
+            if (active) exec(k, k + 1, depth + 1);
+          }
+          i = end; continue;
+        }
+        if (/^(repeat|ulangi)\s*$/i.test(s)) {
+          const end = findEnd(i + 1, to);
+          let guard = 0;
+          do {
+            snap(no, "Ulangi");
+            exec(i + 1, end, depth + 1);
+          } while (!evalExpr(clean(lines[end]).replace(/^(until|sampai)\s+/i, ""), env) && guard++ < 1000);
+          snap(end + 1, "Selesai mengulang"); i = end; continue;
+        }
         snap(no, s);
       }
     }
+
+    exec(0, lines.length, 0);
     return steps;
   }
 
-  let steps = [];
-  let cursor = 0;
-  let timer = null;
+  let steps = [], cursor = 0, timer = null;
 
   function render() {
     const s = steps[cursor] || { line: 1, vars: {}, out: "", msg: "-" };
-    Array.from(codeEl.children).forEach((el) => {
-      el.className = Number(el.dataset.line) === s.line ? "active" : "";
-    });
+    Array.from(codeEl.children).forEach((el) => { el.className = Number(el.dataset.line) === s.line ? "active" : ""; });
     const varsEl = document.getElementById("vars");
     varsEl.innerHTML = "";
     Object.keys(s.vars).forEach((k) => {
-      const d = document.createElement("div");
-      d.className = "chip";
-      d.textContent = k + " = " + s.vars[k];
-      varsEl.appendChild(d);
+      const d = document.createElement("div"); d.className = "chip";
+      d.textContent = k + " = " + fmt(s.vars[k]); varsEl.appendChild(d);
     });
     document.getElementById("output").textContent = s.out || "-";
     document.getElementById("detail").textContent = s.msg || "-";
     document.getElementById("info").textContent = "Langkah " + (cursor + 1) + " / " + steps.length;
-    const active = codeEl.querySelector(".active");
-    if (active) active.scrollIntoView({ block: "nearest" });
   }
 
   function stop() {
@@ -180,29 +188,20 @@
     document.getElementById("play").textContent = "▶ Putar";
     document.getElementById("play").classList.remove("on");
   }
-
   function run() {
-    try { steps = buildTrace(); cursor = 0; render(); }
-    catch (e) {
-      steps = [{ line: 1, vars: {}, out: "", msg: "Error: " + e.message }];
-      cursor = 0; render();
-    }
+    try { steps = buildTrace(); } catch (e) { steps = [{ line: 1, vars: {}, out: "", msg: "Error: " + e.message }]; }
+    cursor = 0; render();
   }
-
   document.getElementById("run").onclick = () => { stop(); run(); };
   document.getElementById("play").onclick = () => {
     if (timer) { stop(); return; }
     if (cursor >= steps.length - 1) cursor = 0;
     document.getElementById("play").textContent = "⏸ Jeda";
     document.getElementById("play").classList.add("on");
-    timer = setInterval(() => {
-      if (cursor >= steps.length - 1) { stop(); return; }
-      cursor++; render();
-    }, 600);
+    timer = setInterval(() => { if (cursor >= steps.length - 1) { stop(); return; } cursor++; render(); }, 600);
   };
   document.getElementById("prev").onclick = () => { stop(); cursor = Math.max(0, cursor - 1); render(); };
   document.getElementById("next").onclick = () => { stop(); cursor = Math.min(steps.length - 1, cursor + 1); render(); };
   document.getElementById("back").onclick = () => { location.href = "index.html"; };
-
   run();
 })();

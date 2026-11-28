@@ -129,6 +129,33 @@ algoritma
     endif
 endprogram`,
     cases: [["95","A"],["80","B"],["60","C"],["50","D"]] },
+  { name: "Switch rentang nilai (AND)", code:
+`PROGRAM PredikatNilai
+KAMUS
+    nilai : integer
+    predikat : string
+
+ALGORITMA
+    INPUT nilai
+
+    SWITCH (nilai)
+        CASE nilai >= 85 AND nilai <= 100:
+            predikat = "A"
+        CASE nilai >= 75 AND nilai < 85:
+            predikat = "B"
+        CASE nilai >= 65 AND nilai < 75:
+            predikat = "C"
+        CASE nilai >= 50 AND nilai < 65:
+            predikat = "D"
+        CASE nilai >= 0 AND nilai < 50:
+            predikat = "E"
+        DEFAULT:
+            predikat = "Nilai tidak valid"
+    ENDSWITCH
+
+    OUTPUT predikat
+ENDPROGRAM`,
+    cases: [["100","A"],["85","A"],["84","B"],["75","B"],["74","C"],["65","C"],["64","D"],["50","D"],["49","E"],["0","E"],["-1","Nilai tidak valid"],["101","Nilai tidak valid"]] },
   { name: "Gabung nama", code:
 `program GabungNama
 kamus
@@ -223,6 +250,29 @@ endprogram`,
 
 // ---------- Penerjemah pseudocode -> JavaScript ----------
 const KW_END = /^(selesai|end|stop|endprogram|end\s*program|akhir\s*program)$/i;
+const RE_END_SWITCH = /^(endswitch|end\s*switch|akhir\s*(?:switch|pilih)|selesai\s*(?:switch|pilih))$/i;
+function isCaseCondition(s) {
+  s = String(s);
+  return /[<>]=?|!=|<>|≥|≤|≠|\b(?:and|dan|or|atau|not|tidak)\b|&&|\|\|/.test(s)
+    || /(?:^|[^<>=!])=(?!=)/.test(s);
+}
+function hasConditionalCase(lines, from) {
+  let depth = 0;
+  for (let j = from; j < lines.length; j++) {
+    const t = lines[j].text.replace(/\/\/.*$/, "").trim();
+    if (/^(?:switch|pilih)\b/i.test(t)) { depth++; continue; }
+    if (RE_END_SWITCH.test(t)) {
+      if (!depth) break;
+      depth--;
+      continue;
+    }
+    if (!depth) {
+      const m = t.match(/^(?:case|kasus)\s+(.+?)\s*:?\s*$/i);
+      if (m && isCaseCondition(m[1])) return true;
+    }
+  }
+  return false;
+}
 function splitTop(s) { // pisah berdasarkan koma di level paling luar
   const out = []; let d = 0, q = "", cur = "";
   for (const ch of s) {
@@ -357,7 +407,7 @@ function compilePseudoBlock(lines, opts) {
   const globals = opts.globals || new Set();
   const vars = new Set(), arrays = new Map(opts.arrays || []);
   const ctx = { js: [], vars, arrays, globals, symbols: opts.symbols || new Map(), params: opts.params || new Set() };
-  let inDecl = false, inSwitch = false, sawCase = false;
+  let inDecl = false, inSwitch = false, sawCase = false, switchKind = "", switchSubject = "", ifOpen = false;
   const bad = (m, line) => { throw new Error("Baris " + line.no + ": " + m + " -> " + line.text.trim()); };
   const addVar = (n) => { if (!globals.has(n)) vars.add(n); };
   const declare = (d, line) => {
@@ -379,8 +429,8 @@ function compilePseudoBlock(lines, opts) {
     });
     if (m[2]) ctx.js.push(m[1].trim() + " = " + expr(m[2], ctx) + ";");
   };
-  for (const line of lines) {
-    const raw = line.text, s = raw.replace(/\/\/.*$/, "").trim();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], raw = line.text, s = raw.replace(/\/\/.*$/, "").trim();
     if (!s) continue;
     let m;
     if (/^(algoritma|mulai|begin)\b/i.test(s)) { inDecl = false; continue; }
@@ -392,27 +442,47 @@ function compilePseudoBlock(lines, opts) {
     if (/^(akhir\s*jika|selesai\s*jika|end\s*if|endif)$/i.test(s) || /^(akhir\s*selama|end\s*while|endwhile|akhir\s*untuk|end\s*for|endfor)$/i.test(s)) { ctx.js.push("}"); continue; }
     if (/^(?:repeat|ulangi)\s*$/i.test(s)) { ctx.js.push("do { if (++__g > 100000) throw new Error('Perulangan tidak berhenti');"); continue; }
     if ((m = s.match(/^(?:until|sampai)\s+(.+)$/i))) { ctx.js.push("} while (!(" + cond(unwrap(m[1]), ctx) + "));"); continue; }
-    if (/^(endswitch|end\s*switch|akhir\s*(?:switch|pilih)|selesai\s*(?:switch|pilih))$/i.test(s)) {
+    if (RE_END_SWITCH.test(s)) {
       if (!inSwitch) bad("endswitch tanpa switch", line);
-      if (sawCase) ctx.js.push("break;");
-      inSwitch = false; sawCase = false;
-      ctx.js.push("}"); continue;
+      if (switchKind === "if") {
+        if (ifOpen) ctx.js.push("}");
+      } else {
+        if (sawCase) ctx.js.push("break;");
+        ctx.js.push("}");
+      }
+      inSwitch = false; sawCase = false; switchKind = ""; switchSubject = ""; ifOpen = false; continue;
     }
     if ((m = s.match(/^(?:switch|pilih)\b\s*(?:\(\s*(.+?)\s*\)|(.+))$/i))) {
-      ctx.js.push("switch (" + expr(unwrap(m[1] || m[2]), ctx) + ") {");
-      inSwitch = true; sawCase = false; continue;
+      switchSubject = expr(unwrap(m[1] || m[2]), ctx);
+      switchKind = hasConditionalCase(lines, i + 1) ? "if" : "switch";
+      if (switchKind === "switch") ctx.js.push("switch (" + switchSubject + ") {");
+      inSwitch = true; sawCase = false; ifOpen = false; continue;
     }
     if (inSwitch && (m = s.match(/^(?:case|kasus)\s+(.+?)\s*:?\s*$/i))) {
-      if (sawCase) ctx.js.push("break;");
+      if (sawCase) ctx.js.push(switchKind === "if" ? "}" : "break;");
       sawCase = true;
-      ctx.js.push("case " + expr(m[1], ctx) + ":"); continue;
+      if (switchKind === "if") {
+        const label = m[1].trim();
+        const test = isCaseCondition(label) ? cond(label, ctx) : cond("(" + switchSubject + ") = " + label, ctx);
+        ctx.js.push((ifOpen ? "else if (" : "if (") + test + ") {");
+        ifOpen = true;
+      } else {
+        ctx.js.push("case " + expr(m[1], ctx) + ":");
+      }
+      continue;
     }
     if (inSwitch && /^(?:default|otherwise|lainnya)\s*:?\s*$/i.test(s)) {
-      if (sawCase) ctx.js.push("break;");
+      if (sawCase) ctx.js.push(switchKind === "if" ? "}" : "break;");
       sawCase = true;
-      ctx.js.push("default:"); continue;
+      if (switchKind === "if") {
+        ctx.js.push(ifOpen ? "else {" : "if (true) {");
+        ifOpen = true;
+      } else {
+        ctx.js.push("default:");
+      }
+      continue;
     }
-    if (/^(?:break|henti|keluar)$/i.test(s)) { ctx.js.push("break;"); continue; }
+    if (/^(?:break|henti|keluar)$/i.test(s)) { ctx.js.push(inSwitch && switchKind === "if" ? ";" : "break;"); continue; }
     if (/^(jika\s*tidak|lainnya|selain\s*itu|else)$/i.test(s)) { ctx.js.push("} else {"); continue; }
     if ((m = s.match(/^(?:else\s*if|jika\s*tidak\s*jika|lainnya\s*jika)\s+(.+?)\s+(?:then|maka)$/i))) { ctx.js.push("} else if (" + cond(m[1], ctx) + ") {"); continue; }
     if ((m = s.match(/^(?:if|jika)\s+(.+?)\s+(?:then|maka)$/i))) { ctx.js.push("if (" + cond(m[1], ctx) + ") {"); continue; }
