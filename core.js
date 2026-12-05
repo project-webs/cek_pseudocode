@@ -1132,6 +1132,78 @@ func main() {
 \tfmt.Println(total)
 }`,
     cases: [["1 2 3","6"],["10 20 30","60"]] },
+  { name: "Akar kuadrat terbesar", code:
+`package main
+
+import "fmt"
+
+func main() {
+\tvar n, k int
+\tfmt.Scan(&n)
+
+\tfor i := 1; i * i <= n; i++ {
+\t\tif i * i <= n && (i+1) * (i+1) > n {
+\t\t\tk = i
+\t\t}
+\t}
+\tfmt.Println(k)
+}`,
+    cases: [["16","4"],["10","3"],["1","1"],["25","5"]] },
+  { name: "Jumlah bilangan genap", code:
+`package main
+
+import "fmt"
+
+func main() {
+\tvar n, i, jumlah int
+\tfmt.Scan(&n)
+
+\tjumlah = 0
+\tfor i = 2; i <= n; i += 2 {
+\t\tjumlah = jumlah + i
+\t}
+
+\tfmt.Println(jumlah)
+}`,
+    cases: [["10","30"],["6","12"],["1","0"]] },
+  { name: "Jumlah kelipatan 3 atau 5", code:
+`package main
+
+import "fmt"
+
+func main() {
+\tvar n, jml int
+\tfmt.Scan(&n)
+
+\tfor i := 1; i <= n; i++ {
+\t\tif i%3 == 0 || i%5 == 0 {
+\t\t\tjml = jml + i
+\t\t}
+\t}
+\tfmt.Println(jml)
+}`,
+    cases: [["10","33"],["15","60"],["5","8"]] },
+  { name: "Langkah Collatz", code:
+`package main
+
+import "fmt"
+
+func main() {
+\tvar n, langkah int
+\tfmt.Scan(&n)
+
+\tfor n != 1 {
+\t\tif n%2 == 0 {
+\t\t\tn = n / 2
+\t\t} else {
+\t\t\tn = (n * 3) + 1
+\t\t}
+\t\tlangkah = langkah + 1
+\t}
+
+\tfmt.Println(langkah)
+}`,
+    cases: [["6","8"],["1","0"],["3","7"]] },
 ];
 
 
