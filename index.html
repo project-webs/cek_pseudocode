@@ -14,10 +14,14 @@
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1626;--card:#16223a;--ink:#e6edf8;--mute:#9fb0cc;--line:#2a3a5a;--ok:#5fd6a0;--okbg:#12362b;--bad:#ff8f87;--badbg:#3d1c1f;--acc:#8fb0ff;--onacc:#0e1626}}
 :root[data-theme="dark"]{--bg:#0e1626;--card:#16223a;--ink:#e6edf8;--mute:#9fb0cc;--line:#2a3a5a;--ok:#5fd6a0;--okbg:#12362b;--bad:#ff8f87;--badbg:#3d1c1f;--acc:#8fb0ff;--onacc:#0e1626}
-html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+body{min-height:100%}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
-main{max-width:1600px;margin:0 auto;padding:24px 16px 48px}
+main{max-width:1600px;margin:0 auto;padding:24px 16px 16px;min-height:100vh;display:flex;flex-direction:column}
+#root{flex:1;display:flex;flex-direction:column;min-height:0}
+#root>div{flex:1;display:flex;flex-direction:column;min-height:0}
+[role=tabpanel]:not([hidden]){flex:1;display:flex;flex-direction:column;min-height:0}
 h1{font-size:1.7rem;margin:0 0 4px}
 p.sub{margin:0 0 16px;color:var(--mute);max-width:none}
 .grid{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:16px}
@@ -54,9 +58,15 @@ td.m{font-family:"JetBrains Mono",monospace;white-space:pre-wrap;word-break:brea
 .tbl th:nth-child(4),.tbl td:nth-child(4){width:16%;white-space:nowrap}
 .tbl th:nth-child(5),.tbl td:nth-child(5){width:10%;white-space:nowrap;text-align:center}
 .tbl td:nth-child(5) button{padding:4px 8px;min-width:32px}
-.vars-panel{margin-top:16px;grid-column:1 / -1}
+.right{display:flex;flex-direction:column;gap:16px;min-width:0}
+.grid.tall{flex:1;grid-template-rows:minmax(0,1fr);min-height:0}
+.grid.tall .panel:first-child{display:flex;flex-direction:column;min-height:0}
+.grid.tall .editor{flex:1 1 auto;height:auto;min-height:340px}
 [hidden]{display:none!important}
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px}
+.head{display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap;margin:0 0 16px}
+.head h1{margin:0}
+.head p{margin:0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0}
 .tabs button{padding:9px 16px}
 .vars{display:flex;flex-wrap:wrap;gap:8px}
 .var-chip{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;font:14px/1.4 "JetBrains Mono",ui-monospace,monospace}
@@ -104,36 +114,38 @@ function Tester({ title, presets, runner, start, hint, dropdown, tab }) {
     ? h("div", { className: "row" }, h("select", { "aria-label": "Pilih " + title, value: pi, onChange: (e) => pick(Number(e.target.value)) }, presets.map((p, n) => h("option", { key: p.name, value: n }, p.name))))
     : h("div", { className: "row" }, presets.map((p, n) => h("button", { key: p.name, className: n === pi ? "on" : "", onClick: () => pick(n) }, p.name)));
 
-  return h("div", { className: "grid" },
+  return h("div", { className: "grid tall" },
     h("section", { className: "panel" },
       h("h2", null, title),
       picker,
       h(Editor, { value: code, onChange: (e) => updateCode(e.target.value), label: "Editor " + title }),
     ),
-    h("section", { className: "panel" },
-      h("h2", null, "Pengecekan output"),
-      h("p", { className: "summary", role: "status" }, passed === cases.length && cases.length ? "Semua " + cases.length + " output sesuai." : passed + " dari " + cases.length + " output sesuai."),
-      h("div", { className: "tbl" }, h("table", null,
-        h("thead", null, h("tr", null, ["Masukan", "Diharapkan", "Hasil", "Status", ""].map((t, n) => h("th", { key: n }, t)))),
-        h("tbody", null, cases.map((c, n) => h("tr", { key: n },
-          h("td", null, h("input", { type: "text", value: c.i, "aria-label": "Masukan pengecekan " + (n + 1), onChange: (e) => setCase(n, "i", e.target.value) })),
-          h("td", null, h("input", { type: "text", value: c.e, "aria-label": "Keluaran diharapkan pengecekan " + (n + 1), onChange: (e) => setCase(n, "e", e.target.value) })),
-          h("td", { className: "m" }, results[n].got || "-", results[n].error && h("div", { className: "err" }, results[n].error)),
-          h("td", null, h("span", { className: "badge " + (results[n].ok ? "pass" : "fail") }, results[n].ok ? "Sesuai" : "Tidak sesuai")),
-          h("td", null, h("button", { onClick: () => setCases((cs) => cs.filter((_, x) => x !== n)), "aria-label": "Hapus pengecekan " + (n + 1) }, "×"))))))),
-      h("div", { className: "row b" }, h("button", { onClick: () => setCases((cs) => [...cs, { i: "", e: "" }]) }, "Tambah pengecekan")),
-      h("p", { className: "small" }, "Beberapa masukan dipisah spasi atau koma, misalnya 3 5. Angka desimal dibandingkan dengan toleransi kecil.")
-    ),
-    h("section", { className: "panel vars-panel" },
-      h("h2", null, "Nilai variabel"),
-      h("p", { className: "small" },
-        !shown ? "Nilai variabel belum tersedia."
-          : !Object.keys(shown.vars).length ? "Tidak ada variabel."
-          : "Nilai variabel setelah pengecekan output " + (shownIndex + 1) + " dijalankan (masukan: " + (cases[shownIndex].i.trim() || "kosong") + ")."),
-      h("div", { className: "vars" },
-        shown && Object.keys(shown.vars).map((k) => h("div", { className: "var-chip", key: k },
-          h("span", { className: "var-name" }, k),
-          h("span", { className: "var-val" }, fmtVar(shown.vars[k])))))
+    h("div", { className: "right" },
+      h("section", { className: "panel" },
+        h("h2", null, "Pengecekan output"),
+        h("p", { className: "summary", role: "status" }, passed === cases.length && cases.length ? "Semua " + cases.length + " output sesuai." : passed + " dari " + cases.length + " output sesuai."),
+        h("div", { className: "tbl" }, h("table", null,
+          h("thead", null, h("tr", null, ["Masukan", "Diharapkan", "Hasil", "Status", ""].map((t, n) => h("th", { key: n }, t)))),
+          h("tbody", null, cases.map((c, n) => h("tr", { key: n },
+            h("td", null, h("input", { type: "text", value: c.i, "aria-label": "Masukan pengecekan " + (n + 1), onChange: (e) => setCase(n, "i", e.target.value) })),
+            h("td", null, h("input", { type: "text", value: c.e, "aria-label": "Keluaran diharapkan pengecekan " + (n + 1), onChange: (e) => setCase(n, "e", e.target.value) })),
+            h("td", { className: "m" }, results[n].got || "-", results[n].error && h("div", { className: "err" }, results[n].error)),
+            h("td", null, h("span", { className: "badge " + (results[n].ok ? "pass" : "fail") }, results[n].ok ? "Sesuai" : "Tidak sesuai")),
+            h("td", null, h("button", { onClick: () => setCases((cs) => cs.filter((_, x) => x !== n)), "aria-label": "Hapus pengecekan " + (n + 1) }, "×"))))))),
+        h("div", { className: "row b" }, h("button", { onClick: () => setCases((cs) => [...cs, { i: "", e: "" }]) }, "Tambah pengecekan")),
+        h("p", { className: "small" }, "Beberapa masukan dipisah spasi atau koma, misalnya 3 5. Angka desimal dibandingkan dengan toleransi kecil.")
+      ),
+      h("section", { className: "panel vars-panel" },
+        h("h2", null, "Nilai variabel"),
+        h("p", { className: "small" },
+          !shown ? "Nilai variabel belum tersedia."
+            : !Object.keys(shown.vars).length ? "Tidak ada variabel."
+            : "Nilai variabel setelah pengecekan output " + (shownIndex + 1) + " dijalankan (masukan: " + (cases[shownIndex].i.trim() || "kosong") + ")."),
+        h("div", { className: "vars" },
+          shown && Object.keys(shown.vars).map((k) => h("div", { className: "var-chip", key: k },
+            h("span", { className: "var-name" }, k),
+            h("span", { className: "var-val" }, fmtVar(shown.vars[k])))))
+      )
     )
   );
 }
@@ -145,10 +157,12 @@ function App() {
   const [tab, setTabRaw] = useState(0);
   const setTab = (n) => { setTabRaw(n); localStorage.setItem("ck_anim_tab", String(n)); };
   return h("div", null,
-    h("h1", null, "Code Checker"),
-    h("p", null, h("a", { href: "animasi.html" }, "Lihat Animasi Algoritma →")),
-    h("div", { className: "tabs", role: "tablist", "aria-label": "Jenis kode" }, TABS.map((t, n) =>
-      h("button", { key: n, role: "tab", id: "tab-" + n, "aria-selected": tab === n, "aria-controls": "panel-" + n, className: tab === n ? "on" : "", onClick: () => setTab(n) }, t))),
+    h("div", { className: "head" },
+      h("h1", null, "Code Checker"),
+      h("p", null, h("a", { href: "animasi.html" }, "Lihat Animasi Algoritma →")),
+      h("div", { className: "tabs", role: "tablist", "aria-label": "Jenis kode" }, TABS.map((t, n) =>
+        h("button", { key: n, role: "tab", id: "tab-" + n, "aria-selected": tab === n, "aria-controls": "panel-" + n, className: tab === n ? "on" : "", onClick: () => setTab(n) }, t)))
+    ),
     h("div", { role: "tabpanel", id: "panel-0", "aria-labelledby": "tab-0", hidden: tab !== 0 },
       h(Tester, { title: "Pseudocode", presets: PRESETS, runner: run, start: 0, tab: 0 })),
     h("div", { role: "tabpanel", id: "panel-1", "aria-labelledby": "tab-1", hidden: tab !== 1 },
